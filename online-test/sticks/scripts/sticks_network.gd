@@ -5,6 +5,7 @@ signal peer_left(peer_id: int)
 signal server_message(peer_id: int, message: Dictionary)
 signal client_message(message: Dictionary)
 signal client_disconnected
+signal client_connection_failed
 
 const PACKET_TYPE: int = 20
 const MAX_CLIENTS: int = 1
@@ -12,6 +13,7 @@ const MAX_CLIENTS: int = 1
 var is_host: bool = false
 var host_settings: Dictionary = {}
 var peer_players: Dictionary = {}
+var network_port: int = 42869
 
 
 func _ready() -> void:
@@ -20,11 +22,13 @@ func _ready() -> void:
 	ServerNetworkGlobals.handle_sticks_game_packet.connect(_on_server_packet)
 	ClientNetworkGlobals.handle_sticks_game_packet.connect(_on_client_packet)
 	LowLevelNetworkHandler.on_disconnected_to_server.connect(_on_client_disconnected)
+	LowLevelNetworkHandler.on_connection_failed.connect(_on_client_connection_failed)
 
 
 func start_host(port: int, settings: Dictionary) -> bool:
 	LowLevelNetworkHandler.stop_network()
 	is_host = true
+	network_port = port
 	host_settings = settings.duplicate(true)
 	peer_players.clear()
 	LowLevelNetworkHandler.start_server("0.0.0.0", port)
@@ -34,6 +38,7 @@ func start_host(port: int, settings: Dictionary) -> bool:
 func start_client(address: String, port: int) -> bool:
 	LowLevelNetworkHandler.stop_network()
 	is_host = false
+	network_port = port
 	peer_players.clear()
 	LowLevelNetworkHandler.start_client(address, port)
 	return LowLevelNetworkHandler.connection != null
@@ -85,6 +90,10 @@ func _on_client_packet(data: PackedByteArray) -> void:
 
 func _on_client_disconnected() -> void:
 	client_disconnected.emit()
+
+
+func _on_client_connection_failed() -> void:
+	client_connection_failed.emit()
 
 
 func _encode_message(message: Dictionary) -> PackedByteArray:

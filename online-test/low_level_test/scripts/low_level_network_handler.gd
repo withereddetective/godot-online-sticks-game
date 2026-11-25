@@ -8,7 +8,10 @@ signal on_server_packet(peer_id: int, data: PackedByteArray)
 # client signals
 signal on_connected_to_server()
 signal on_disconnected_to_server()
+signal on_connection_failed()
 signal on_client_packet(data: PackedByteArray)
+
+const CLIENT_CONNECT_TIMEOUT: float = 10.0
 
 # server variables
 var available_peer_ids: Array = range(255, -1, -1)
@@ -20,11 +23,18 @@ var server_peer: ENetPacketPeer
 # general variables
 var connection: ENetConnection
 var is_server: bool = false
+var client_connect_elapsed: float = 0.0
+var client_has_connected: bool = false
 
 func _process(delta: float) -> void:
 	if connection == null: return
 	
 	handle_events()
+	if connection == null or is_server or client_has_connected:
+		return
+	client_connect_elapsed += delta
+	if client_connect_elapsed >= CLIENT_CONNECT_TIMEOUT:
+		disconnected_to_server()
 
 
 func handle_events() -> void:
@@ -119,14 +129,23 @@ func stop_network() -> void:
 	server_peer = null
 	client_peers.clear()
 	is_server = false
+	client_connect_elapsed = 0.0
+	client_has_connected = false
 
 
 func connected_to_server() -> void:
+	client_has_connected = true
+	client_connect_elapsed = 0.0
 	print("successfully connected to server")
 	on_connected_to_server.emit()
 
 
 func disconnected_to_server() -> void:
-	print("successfully disconnected to server")
-	on_disconnected_to_server.emit()
-	connection = null
+	var failed_before_connect: bool = not client_has_connected
+	stop_network()
+	if failed_before_connect:
+		push_warning("Could not connect to server before the connection timed out.")
+		on_connection_failed.emit()
+	else:
+		print("successfully disconnected from server")
+		on_disconnected_to_server.emit()

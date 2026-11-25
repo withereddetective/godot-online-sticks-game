@@ -30,10 +30,12 @@ func _ready() -> void:
 	SticksNetwork.server_message.connect(_on_server_message)
 	SticksNetwork.client_message.connect(_on_client_message)
 	SticksNetwork.client_disconnected.connect(_on_client_disconnected)
+	SticksNetwork.client_connection_failed.connect(_on_client_connection_failed)
 	if SticksNetwork.is_host:
 		local_player = 0
 		state = SticksRules.new_game(SticksNetwork.host_settings)
-		status_label.text = "Waiting for the other player to join..."
+		status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		status_label.text = _host_connection_instructions()
 	else:
 		status_label.text = "Connecting to the host..."
 	_refresh()
@@ -239,6 +241,32 @@ func _on_client_disconnected() -> void:
 	status_label.text = "Disconnected from the host."
 	state.clear()
 	_refresh()
+
+
+func _on_client_connection_failed() -> void:
+	status_label.text = "Connection failed. Check the host IP and port, and allow UDP port %d through the host firewall/router." % SticksNetwork.network_port
+	state.clear()
+	_refresh()
+
+
+func _host_connection_instructions() -> String:
+	var local_addresses: PackedStringArray = PackedStringArray()
+	for address in IP.get_local_addresses():
+		var parts: PackedStringArray = address.split(".")
+		if parts.size() != 4:
+			continue
+		var is_ipv4: bool = true
+		for part in parts:
+			if not part.is_valid_int() or int(part) < 0 or int(part) > 255:
+				is_ipv4 = false
+				break
+		if is_ipv4 and not address.begins_with("127.") and not address.begins_with("169.254."):
+			local_addresses.append(address)
+	var port: int = SticksNetwork.network_port
+	var lan_address: String = ", ".join(local_addresses)
+	if lan_address.is_empty():
+		lan_address = "Find this computer's LAN IP in network settings"
+	return "Waiting for the other player. Same network: connect to %s:%d. Over the internet: share your public IP and forward UDP port %d to this computer." % [lan_address, port, port]
 
 
 func _broadcast_state() -> void:

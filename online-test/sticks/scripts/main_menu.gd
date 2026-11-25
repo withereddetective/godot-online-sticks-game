@@ -31,7 +31,7 @@ func _on_join_pressed() -> void:
 	if not _valid_port():
 		return
 	if address_input.text.strip_edges().is_empty():
-		status_label.text = "Enter the host's IP address."
+		status_label.text = "Enter the host's LAN IP (same network) or public IP (over the internet)."
 		return
 	if not SticksNetwork.start_client(address_input.text.strip_edges(), int(port_input.value)):
 		status_label.text = "Could not start the client."

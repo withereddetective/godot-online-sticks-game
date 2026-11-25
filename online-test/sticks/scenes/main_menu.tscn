@@ -38,7 +38,7 @@ horizontal_alignment = 1
 
 [node name="Instructions" type="Label" parent="CenterContainer/VBoxContainer"]
 layout_mode = 2
-text = "A two-player hand-counting game"
+text = "Same network: use the host's LAN IP. Over the internet: the host must forward the game UDP port."
 horizontal_alignment = 1
 
 [node name="SettingsButton1" type="CheckButton" parent="CenterContainer/VBoxContainer" unique_id=1386275713]
@@ -55,7 +55,7 @@ text = "Hitting Yourself"
 
 [node name="AddressInput" type="LineEdit" parent="CenterContainer/VBoxContainer"]
 layout_mode = 2
-placeholder_text = "Host IP (for joining)"
+placeholder_text = "Host IP (127.0.0.1 = this PC)"
 text = "127.0.0.1"
 
 [node name="PortInput" type="SpinBox" parent="CenterContainer/VBoxContainer"]
