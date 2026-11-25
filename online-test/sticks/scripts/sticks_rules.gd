@@ -64,6 +64,8 @@ static func _apply_split(state: Dictionary, player: int, action: Dictionary) -> 
 		return "The new hands must each have between zero and four sticks."
 	if left == hands[player][0] and right == hands[player][1]:
 		return "Choose a different combination of hands."
+	if left == hands[player][1] or right == hands[player][0]:
+		return "Hands cannot swap their stick counts."
 
 	hands[player] = [left, right]
 	if state["settings"]["split_is_turn"]:

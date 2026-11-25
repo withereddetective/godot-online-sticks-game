@@ -18,60 +18,108 @@ anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = -200.0
-offset_top = -280.0
-offset_right = 200.0
-offset_bottom = 280.0
+offset_left = -240.0
+offset_top = -300.0
+offset_right = 240.0
+offset_bottom = 300.0
 grow_horizontal = 2
 grow_vertical = 2
 
 [node name="VBoxContainer" type="VBoxContainer" parent="CenterContainer" unique_id=2041092602]
 layout_mode = 2
+theme_override_constants/separation = 12
 
 [node name="TitleText" type="RichTextLabel" parent="CenterContainer/VBoxContainer" unique_id=221247088]
-custom_minimum_size = Vector2(0, 20)
+custom_minimum_size = Vector2(0, 40)
 layout_mode = 2
 bbcode_enabled = true
 text = "Sticks"
 scroll_active = false
 horizontal_alignment = 1
 
-[node name="Instructions" type="Label" parent="CenterContainer/VBoxContainer"]
+[node name="MainButtons" type="VBoxContainer" parent="CenterContainer/VBoxContainer"]
 layout_mode = 2
-text = "Same network: use the host's LAN IP. Over the internet: the host must forward the game UDP port."
-horizontal_alignment = 1
+alignment = 1
 
-[node name="SettingsButton1" type="CheckButton" parent="CenterContainer/VBoxContainer" unique_id=1386275713]
+[node name="HostButton" type="Button" parent="CenterContainer/VBoxContainer/MainButtons"]
+layout_mode = 2
+text = "Host game"
+
+[node name="JoinButton" type="Button" parent="CenterContainer/VBoxContainer/MainButtons"]
+layout_mode = 2
+text = "Join game"
+
+[node name="HostMenu" type="VBoxContainer" parent="CenterContainer/VBoxContainer"]
+visible = false
+layout_mode = 2
+
+[node name="NameInput" type="LineEdit" parent="CenterContainer/VBoxContainer/HostMenu"]
+layout_mode = 2
+placeholder_text = "Name (optional)"
+max_length = 24
+
+[node name="SettingsButton1" type="CheckButton" parent="CenterContainer/VBoxContainer/HostMenu"]
 layout_mode = 2
 text = "Hand is out on Exactly 5"
 
-[node name="SettingsButton2" type="CheckButton" parent="CenterContainer/VBoxContainer" unique_id=1631793894]
+[node name="SettingsButton2" type="CheckButton" parent="CenterContainer/VBoxContainer/HostMenu"]
 layout_mode = 2
 text = "Splitting / combining uses your turn"
 
-[node name="SettingsButton3" type="CheckButton" parent="CenterContainer/VBoxContainer" unique_id=1763425349]
+[node name="SettingsButton3" type="CheckButton" parent="CenterContainer/VBoxContainer/HostMenu"]
 layout_mode = 2
 text = "Hitting Yourself"
 
-[node name="AddressInput" type="LineEdit" parent="CenterContainer/VBoxContainer"]
-layout_mode = 2
-placeholder_text = "Host IP (127.0.0.1 = this PC)"
-text = "127.0.0.1"
-
-[node name="PortInput" type="SpinBox" parent="CenterContainer/VBoxContainer"]
+[node name="PortInput" type="SpinBox" parent="CenterContainer/VBoxContainer/HostMenu"]
 layout_mode = 2
 min_value = 1.0
 max_value = 65535.0
 value = 42869.0
 prefix = "Port: "
 
-[node name="Button" type="Button" parent="CenterContainer/VBoxContainer" unique_id=888691586]
+[node name="BeginButton" type="Button" parent="CenterContainer/VBoxContainer/HostMenu"]
 layout_mode = 2
-text = "Host game"
+text = "Begin"
 
-[node name="JoinButton" type="Button" parent="CenterContainer/VBoxContainer"]
+[node name="BackButton" type="Button" parent="CenterContainer/VBoxContainer/HostMenu"]
 layout_mode = 2
-text = "Join game"
+text = "Back"
+
+[node name="JoinMenu" type="VBoxContainer" parent="CenterContainer/VBoxContainer"]
+visible = false
+layout_mode = 2
+
+[node name="Instructions" type="Label" parent="CenterContainer/VBoxContainer/JoinMenu"]
+custom_minimum_size = Vector2(420, 0)
+layout_mode = 2
+text = "Same network: enter the host's local IPv4 address.\nDifferent networks: enter the host's public IPv4 address; the host must forward the game UDP port."
+autowrap_mode = 3
+horizontal_alignment = 1
+
+[node name="NameInput" type="LineEdit" parent="CenterContainer/VBoxContainer/JoinMenu"]
+layout_mode = 2
+placeholder_text = "Name (optional)"
+max_length = 24
+
+[node name="AddressInput" type="LineEdit" parent="CenterContainer/VBoxContainer/JoinMenu"]
+layout_mode = 2
+placeholder_text = "Host IPv4 address (127.0.0.1 = this PC)"
+text = "127.0.0.1"
+
+[node name="PortInput" type="SpinBox" parent="CenterContainer/VBoxContainer/JoinMenu"]
+layout_mode = 2
+min_value = 1.0
+max_value = 65535.0
+value = 42869.0
+prefix = "Port: "
+
+[node name="JoinButton" type="Button" parent="CenterContainer/VBoxContainer/JoinMenu"]
+layout_mode = 2
+text = "Join"
+
+[node name="BackButton" type="Button" parent="CenterContainer/VBoxContainer/JoinMenu"]
+layout_mode = 2
+text = "Back"
 
 [node name="StatusLabel" type="Label" parent="CenterContainer/VBoxContainer"]
 layout_mode = 2

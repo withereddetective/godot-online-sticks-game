@@ -4,15 +4,19 @@ signal peer_joined(peer_id: int)
 signal peer_left(peer_id: int)
 signal server_message(peer_id: int, message: Dictionary)
 signal client_message(message: Dictionary)
+signal client_connected
 signal client_disconnected
 signal client_connection_failed
 
 const PACKET_TYPE: int = 20
-const MAX_CLIENTS: int = 1
+const MAX_CLIENTS: int = 32
 
 var is_host: bool = false
 var host_settings: Dictionary = {}
 var peer_players: Dictionary = {}
+var peer_names: Dictionary = {}
+var local_player_name: String = ""
+var client_is_connected: bool = false
 var network_port: int = 42869
 
 
@@ -21,25 +25,32 @@ func _ready() -> void:
 	LowLevelNetworkHandler.on_peer_disconnected.connect(_on_peer_disconnected)
 	ServerNetworkGlobals.handle_sticks_game_packet.connect(_on_server_packet)
 	ClientNetworkGlobals.handle_sticks_game_packet.connect(_on_client_packet)
+	LowLevelNetworkHandler.on_connected_to_server.connect(_on_client_connected)
 	LowLevelNetworkHandler.on_disconnected_to_server.connect(_on_client_disconnected)
 	LowLevelNetworkHandler.on_connection_failed.connect(_on_client_connection_failed)
 
 
-func start_host(port: int, settings: Dictionary) -> bool:
+func start_host(port: int, settings: Dictionary, player_name: String = "") -> bool:
 	LowLevelNetworkHandler.stop_network()
 	is_host = true
 	network_port = port
 	host_settings = settings.duplicate(true)
+	local_player_name = _clean_player_name(player_name)
+	client_is_connected = false
 	peer_players.clear()
+	peer_names.clear()
 	LowLevelNetworkHandler.start_server("0.0.0.0", port)
 	return LowLevelNetworkHandler.connection != null
 
 
-func start_client(address: String, port: int) -> bool:
+func start_client(address: String, port: int, player_name: String = "") -> bool:
 	LowLevelNetworkHandler.stop_network()
 	is_host = false
 	network_port = port
+	local_player_name = _clean_player_name(player_name)
+	client_is_connected = false
 	peer_players.clear()
+	peer_names.clear()
 	LowLevelNetworkHandler.start_client(address, port)
 	return LowLevelNetworkHandler.connection != null
 
@@ -72,6 +83,7 @@ func _on_peer_connected(peer_id: int) -> void:
 func _on_peer_disconnected(peer_id: int) -> void:
 	if peer_players.erase(peer_id):
 		peer_left.emit(peer_id)
+	peer_names.erase(peer_id)
 
 
 func _on_server_packet(peer_id: int, data: PackedByteArray) -> void:
@@ -79,6 +91,8 @@ func _on_server_packet(peer_id: int, data: PackedByteArray) -> void:
 		return
 	var message: Dictionary = _decode_message(data)
 	if not message.is_empty():
+		if message.get("type", "") == "register":
+			peer_names[peer_id] = _clean_player_name(str(message.get("name", "")))
 		server_message.emit(peer_id, message)
 
 
@@ -88,12 +102,23 @@ func _on_client_packet(data: PackedByteArray) -> void:
 		client_message.emit(message)
 
 
+func _on_client_connected() -> void:
+	client_is_connected = true
+	client_connected.emit()
+
+
 func _on_client_disconnected() -> void:
+	client_is_connected = false
 	client_disconnected.emit()
 
 
 func _on_client_connection_failed() -> void:
+	client_is_connected = false
 	client_connection_failed.emit()
+
+
+func _clean_player_name(player_name: String) -> String:
+	return player_name.strip_edges().left(24)
 
 
 func _encode_message(message: Dictionary) -> PackedByteArray:
