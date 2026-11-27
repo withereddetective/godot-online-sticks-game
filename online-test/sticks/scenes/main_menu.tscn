@@ -49,6 +49,34 @@ text = "Host game"
 layout_mode = 2
 text = "Join game"
 
+[node name="SingleplayerButton" type="Button" parent="CenterContainer/VBoxContainer/MainButtons"]
+layout_mode = 2
+text = "Singleplayer"
+
+[node name="SingleplayerMenu" type="VBoxContainer" parent="CenterContainer/VBoxContainer"]
+visible = false
+layout_mode = 2
+
+[node name="SettingsButton1" type="CheckButton" parent="CenterContainer/VBoxContainer/SingleplayerMenu"]
+layout_mode = 2
+text = "Hand is out on Exactly 5"
+
+[node name="SettingsButton2" type="CheckButton" parent="CenterContainer/VBoxContainer/SingleplayerMenu"]
+layout_mode = 2
+text = "Splitting / combining uses your turn"
+
+[node name="SettingsButton3" type="CheckButton" parent="CenterContainer/VBoxContainer/SingleplayerMenu"]
+layout_mode = 2
+text = "Hitting Yourself"
+
+[node name="BeginButton" type="Button" parent="CenterContainer/VBoxContainer/SingleplayerMenu"]
+layout_mode = 2
+text = "Begin"
+
+[node name="BackButton" type="Button" parent="CenterContainer/VBoxContainer/SingleplayerMenu"]
+layout_mode = 2
+text = "Back"
+
 [node name="HostMenu" type="VBoxContainer" parent="CenterContainer/VBoxContainer"]
 visible = false
 layout_mode = 2

@@ -12,6 +12,10 @@ signal on_connection_failed()
 signal on_client_packet(data: PackedByteArray)
 
 const CLIENT_CONNECT_TIMEOUT: float = 10.0
+const PEER_TIMEOUT_FACTOR: int = 4
+const PEER_TIMEOUT_MIN_MS: int = 2000
+const PEER_TIMEOUT_MAX_MS: int = 5000
+const PEER_PING_INTERVAL_MS: int = 500
 
 # server variables
 var available_peer_ids: Array = range(255, -1, -1)
@@ -86,6 +90,7 @@ func start_server(ip_address: String = "127.0.0.1", port: int = 42869) -> void:
 
 func peer_connected(peer: ENetPacketPeer) -> void:
 	var peer_id: int = available_peer_ids.pop_back()
+	_configure_peer(peer)
 	peer.set_meta("id", peer_id)
 	client_peers[peer_id] = peer
 	print("peer connected with assigned id: ", peer_id)
@@ -136,8 +141,15 @@ func stop_network() -> void:
 func connected_to_server() -> void:
 	client_has_connected = true
 	client_connect_elapsed = 0.0
+	if server_peer != null:
+		_configure_peer(server_peer)
 	print("successfully connected to server")
 	on_connected_to_server.emit()
+
+
+func _configure_peer(peer: ENetPacketPeer) -> void:
+	peer.ping_interval(PEER_PING_INTERVAL_MS)
+	peer.set_timeout(PEER_TIMEOUT_FACTOR, PEER_TIMEOUT_MIN_MS, PEER_TIMEOUT_MAX_MS)
 
 
 func disconnected_to_server() -> void:

@@ -12,6 +12,12 @@ const PACKET_TYPE: int = 20
 const MAX_CLIENTS: int = 32
 
 var is_host: bool = false
+var singleplayer: bool = false
+var singleplayer_settings: Dictionary = {
+	"exact_five": false,
+	"split_is_turn": false,
+	"self_hit": false,
+}
 var host_settings: Dictionary = {}
 var peer_players: Dictionary = {}
 var peer_names: Dictionary = {}
@@ -33,6 +39,7 @@ func _ready() -> void:
 func start_host(port: int, settings: Dictionary, player_name: String = "") -> bool:
 	LowLevelNetworkHandler.stop_network()
 	is_host = true
+	singleplayer = false
 	network_port = port
 	host_settings = settings.duplicate(true)
 	local_player_name = _clean_player_name(player_name)
@@ -46,6 +53,7 @@ func start_host(port: int, settings: Dictionary, player_name: String = "") -> bo
 func start_client(address: String, port: int, player_name: String = "") -> bool:
 	LowLevelNetworkHandler.stop_network()
 	is_host = false
+	singleplayer = false
 	network_port = port
 	local_player_name = _clean_player_name(player_name)
 	client_is_connected = false

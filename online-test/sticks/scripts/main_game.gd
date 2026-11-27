@@ -6,7 +6,11 @@ const STICK_TEXTURES: Array[Texture2D] = [
 	preload("res://assets/three_stick.png"),
 	preload("res://assets/four_stick.png"),
 ]
+const STICKS_AI = preload("res://sticks/scripts/sticks_ai.gd")
 const HOST_PLAYER_ID: int = 256 # Outside ENet's 0-255 peer ID range.
+const AI_PLAYER_ID: int = -1
+const MAX_LOG_ENTRIES: int = 80
+const MAX_CHAT_LENGTH: int = 200
 
 var local_id: int = -1
 var local_player: int = -1
@@ -19,10 +23,26 @@ var selected_source: int = -1
 var connection_closed: bool = false
 var has_registered: bool = false
 var next_player_number: int = 2
+var turn_history: Array[Dictionary] = []
+var rollback_snapshot: Dictionary = {}
+var rollback_pending: bool = false
+var rollback_available: bool = false
+var rollback_requester_id: int = -1
+var rollback_responder_id: int = -1
+var rollback_dialog_mode: String = ""
+var event_log: Array[String] = []
+var spectator_choices: Dictionary = {}
+var latest_spectator_choice_player: int = -1
+var last_preview_text: String = ""
+var ui_built: bool = false
+var event_log_scroll: ScrollContainer
 
 var status_label: Label
 var lobby_label: Label
 var turn_label: Label
+var choice_label: Label
+var event_log_label: Label
+var chat_input: LineEdit
 var player_labels: Array[Label] = []
 var hand_values: Array = [[], []]
 var source_buttons: Array[Button] = []
@@ -32,6 +52,10 @@ var split_left: SpinBox
 var split_right_label: Label
 var split_button: Button
 var play_again_button: Button
+var queue_button: Button
+var rollback_button: Button
+var rollback_dialog: ConfirmationDialog
+var menu_button: Button
 
 
 func _ready() -> void:
@@ -43,11 +67,24 @@ func _ready() -> void:
 	SticksNetwork.client_connected.connect(_on_client_connected)
 	SticksNetwork.client_disconnected.connect(_on_client_disconnected)
 	SticksNetwork.client_connection_failed.connect(_on_client_connection_failed)
-	if SticksNetwork.is_host:
+	ui_built = true
+	if SticksNetwork.singleplayer:
+		local_id = HOST_PLAYER_ID
+		local_player = 0
+		player_names[HOST_PLAYER_ID] = "You"
+		player_names[AI_PLAYER_ID] = "AI"
+		host_settings = SticksNetwork.singleplayer_settings.duplicate(true)
+		active_players = [HOST_PLAYER_ID, AI_PLAYER_ID]
+		state = SticksRules.new_game(host_settings)
+		_reset_turn_history()
+		_log_event("Singleplayer game started.")
+		status_label.text = "Playing against AI."
+	elif SticksNetwork.is_host:
 		local_id = HOST_PLAYER_ID
 		player_names[HOST_PLAYER_ID] = _display_name(SticksNetwork.local_player_name, "Player 1")
 		host_settings = SticksNetwork.host_settings.duplicate(true)
 		lobby_queue = [HOST_PLAYER_ID]
+		_log_event("%s joined the lobby." % _player_name(HOST_PLAYER_ID))
 		for peer_id: int in SticksNetwork.peer_players:
 			_add_peer_to_queue(peer_id)
 		_refresh()
@@ -71,7 +108,7 @@ func _build_ui() -> void:
 
 	var outer := MarginContainer.new()
 	outer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	outer.add_theme_constant_override("margin_left", 8)
+	outer.add_theme_constant_override("margin_left", 276)
 	outer.add_theme_constant_override("margin_right", 8)
 	outer.add_theme_constant_override("margin_top", 12)
 	outer.add_theme_constant_override("margin_bottom", 12)
@@ -108,6 +145,11 @@ func _build_ui() -> void:
 	turn_label = Label.new()
 	turn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	layout.add_child(turn_label)
+
+	choice_label = Label.new()
+	choice_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	choice_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	layout.add_child(choice_label)
 
 	var player_boards := HBoxContainer.new()
 	player_boards.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -226,60 +268,472 @@ func _build_ui() -> void:
 	play_again_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	layout.add_child(play_again_button)
 
+	queue_button = Button.new()
+	queue_button.hide()
+	queue_button.pressed.connect(_toggle_queue)
+	queue_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	layout.add_child(queue_button)
+
+	rollback_button = Button.new()
+	rollback_button.hide()
+	rollback_button.text = "Request rollback"
+	rollback_button.pressed.connect(_request_rollback_confirmation)
+	rollback_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	layout.add_child(rollback_button)
+
 	status_label = Label.new()
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	layout.add_child(status_label)
-	var menu_button := Button.new()
+	menu_button = Button.new()
 	menu_button.text = "Leave lobby"
 	menu_button.pressed.connect(_return_to_menu)
 	menu_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	layout.add_child(menu_button)
 
+	_build_event_chat_panel()
+
+	rollback_dialog = ConfirmationDialog.new()
+	rollback_dialog.confirmed.connect(_on_rollback_dialog_confirmed)
+	rollback_dialog.canceled.connect(_on_rollback_dialog_canceled)
+	add_child(rollback_dialog)
+
+
+func _build_event_chat_panel() -> void:
+	var panel := PanelContainer.new()
+	panel.anchor_left = 0.0
+	panel.anchor_top = 0.0
+	panel.anchor_right = 0.0
+	panel.anchor_bottom = 1.0
+	panel.offset_left = 12.0
+	panel.offset_top = 12.0
+	panel.offset_right = 264.0
+	panel.offset_bottom = -12.0
+	panel.custom_minimum_size = Vector2(252, 0)
+	panel.z_index = 2
+	add_child(panel)
+
+	var contents := VBoxContainer.new()
+	contents.add_theme_constant_override("separation", 4)
+	panel.add_child(contents)
+
+	var heading := Label.new()
+	heading.text = "Events and chat"
+	contents.add_child(heading)
+
+	event_log_scroll = ScrollContainer.new()
+	event_log_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	event_log_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	event_log_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	event_log_scroll.clip_contents = true
+	contents.add_child(event_log_scroll)
+
+	event_log_label = Label.new()
+	event_log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	event_log_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	event_log_label.size_flags_vertical = Control.SIZE_SHRINK_END
+	event_log_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	event_log_scroll.add_child(event_log_label)
+
+	var chat_row := HBoxContainer.new()
+	contents.add_child(chat_row)
+	chat_input = LineEdit.new()
+	chat_input.placeholder_text = "Message"
+	chat_input.max_length = MAX_CHAT_LENGTH
+	chat_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	chat_input.text_submitted.connect(_send_chat)
+	chat_row.add_child(chat_input)
+
+	var send_button := Button.new()
+	send_button.text = "Send"
+	send_button.pressed.connect(_send_chat.bind(""))
+	chat_row.add_child(send_button)
+
 
 func _select_source(hand: int) -> void:
 	selected_source = hand
+	_publish_choice_preview("Selected %s hand to attack." % _hand_name(hand))
 	_refresh()
 
 
 func _hit_opponent(hand: int) -> void:
+	_publish_choice_preview("Targeted %s's %s hand." % [
+		_player_name(active_players[1 - local_player]),
+		_hand_name(hand),
+	])
 	_send_action({"type": "hit", "source": selected_source, "target_player": 1 - local_player, "target_hand": hand})
 
 
 func _hit_self(hand: int) -> void:
+	_publish_choice_preview("Targeted your %s hand." % _hand_name(hand))
 	_send_action({"type": "hit", "source": selected_source, "target_player": local_player, "target_hand": hand})
 
 
 func _split_hands() -> void:
+	_publish_choice_preview("Set split to %d left, %d right." % [
+		int(split_left.value),
+		_own_hand_total() - int(split_left.value),
+	])
 	_send_action({"type": "split", "left": int(split_left.value)})
 
 
 func _send_action(action: Dictionary) -> void:
 	if connection_closed or local_player < 0 or state.is_empty() or state["turn"] != local_player:
 		return
-	if SticksNetwork.is_host:
+	if SticksNetwork.is_host or SticksNetwork.singleplayer:
 		_apply_host_action(local_player, action)
 	else:
 		SticksNetwork.send_to_server({"type": "action", "action": action})
 
 
-func _apply_host_action(player: int, action: Dictionary) -> void:
+func _apply_host_action(
+	player: int,
+	action: Dictionary,
+	schedule_ai: bool = true,
+	actor_peer_id: int = -1
+) -> void:
+	var previous_turn: int = int(state.get("turn", -1))
 	var error: String = SticksRules.apply_action(state, player, action)
 	if not error.is_empty():
-		status_label.text = error
+		if actor_peer_id >= 0:
+			SticksNetwork.send_to_peer(actor_peer_id, {"type": "error", "message": error})
+		else:
+			status_label.text = error
 		return
+	if int(state["turn"]) != previous_turn:
+		turn_history.append(state.duplicate(true))
+		while turn_history.size() > 3:
+			turn_history.pop_front()
+		rollback_available = turn_history.size() >= 3
+		rollback_snapshot.clear()
+		if rollback_available:
+			rollback_snapshot = turn_history[0].duplicate(true)
+		last_preview_text = ""
 	var message: String = "Game in progress."
 	if state["winner"] >= 0:
 		message = "%s wins! Press Play Again to continue." % _player_name(
 			active_players[int(state["winner"])]
 		)
-	_publish_lobby(message)
+		_log_event("%s won the game." % _player_name(active_players[int(state["winner"])]))
+	if SticksNetwork.singleplayer:
+		status_label.text = message
+		_refresh()
+		if schedule_ai and state["winner"] < 0 and state["turn"] == 1:
+			get_tree().create_timer(0.4).timeout.connect(_take_ai_turn)
+	else:
+		_publish_lobby(message)
+
+
+func _take_ai_turn() -> void:
+	if not SticksNetwork.singleplayer or state.is_empty() or state["winner"] >= 0 or state["turn"] != 1:
+		return
+
+	for action_index in 2:
+		if state["winner"] >= 0 or state["turn"] != 1:
+			return
+		var action: Dictionary = STICKS_AI.choose_action(state, 1)
+		if action.is_empty():
+			push_error("AI could not find a legal move.")
+			return
+		_apply_host_action(1, action, false)
+		if state["winner"] >= 0 or state["turn"] != 1:
+			return
+		if not state["split_used"]:
+			push_error("AI move did not end its turn.")
+			return
+
+
+func _toggle_queue() -> void:
+	if local_player >= 0 or connection_closed:
+		return
+	if SticksNetwork.singleplayer:
+		return
+	if SticksNetwork.is_host:
+		_toggle_host_queue(local_id)
+	else:
+		SticksNetwork.send_to_server({"type": "toggle_queue"})
+
+
+func _toggle_host_queue(peer_id: int) -> void:
+	if active_players.has(peer_id) or not _is_connected(peer_id):
+		return
+	if lobby_queue.has(peer_id):
+		lobby_queue.erase(peer_id)
+		_log_event("%s left the queue." % _player_name(peer_id))
+	else:
+		lobby_queue.append(peer_id)
+		_log_event("%s joined the back of the queue." % _player_name(peer_id))
+	if active_players.is_empty() and lobby_queue.size() >= 2:
+		_start_next_match("A new game is starting.")
+	else:
+		_publish_lobby("Queue updated.")
+
+
+func _send_chat(_submitted_text: String = "") -> void:
+	var content: String = chat_input.text.strip_edges().left(MAX_CHAT_LENGTH)
+	if content.is_empty() or connection_closed or local_id < 0:
+		return
+	chat_input.clear()
+	if SticksNetwork.is_host or SticksNetwork.singleplayer:
+		_handle_chat(local_id, content)
+	else:
+		SticksNetwork.send_to_server({"type": "chat", "message": content})
+
+
+func _handle_chat(sender_id: int, content: String) -> void:
+	var clean_content: String = content.strip_edges().left(MAX_CHAT_LENGTH)
+	if clean_content.is_empty():
+		return
+	_log_event("%s: %s" % [_player_name(sender_id), clean_content])
+	if not SticksNetwork.singleplayer:
+		_publish_lobby("")
+
+
+func _append_event(text: String) -> void:
+	event_log.append(text)
+	while event_log.size() > MAX_LOG_ENTRIES:
+		event_log.pop_front()
+	_render_event_log()
+
+
+func _log_event(text: String) -> void:
+	_append_event(text)
+
+
+func _render_event_log() -> void:
+	if event_log_label == null:
+		return
+	event_log_label.text = "\n".join(event_log)
+	if event_log_scroll != null:
+		_fit_event_log_to_panel.call_deferred()
+
+
+func _fit_event_log_to_panel() -> void:
+	if event_log_scroll == null or event_log_label == null or event_log_scroll.size.y <= 0.0:
+		return
+	while (
+		event_log.size() > 1
+		and event_log_label.get_combined_minimum_size().y > event_log_scroll.size.y
+	):
+		event_log.pop_front()
+		event_log_label.text = "\n".join(event_log)
+
+
+func _request_rollback_confirmation() -> void:
+	if not _can_request_rollback():
+		return
+	rollback_dialog_mode = "request"
+	rollback_dialog.title = "Request rollback"
+	rollback_dialog.dialog_text = "Ask your opponent to undo the last two turns?"
+	rollback_dialog.ok_button_text = "Yes"
+	rollback_dialog.cancel_button_text = "No"
+	rollback_dialog.popup_centered()
+
+
+func _can_request_rollback() -> bool:
+	return (
+		not state.is_empty()
+		and state["winner"] < 0
+		and rollback_available
+		and not rollback_pending
+		and local_player >= 0
+		and state["turn"] == local_player
+	)
+
+
+func _on_rollback_dialog_confirmed() -> void:
+	var mode: String = rollback_dialog_mode
+	rollback_dialog_mode = ""
+	if mode == "request":
+		if SticksNetwork.singleplayer:
+			_apply_rollback()
+		elif SticksNetwork.is_host:
+			_begin_rollback_request(local_id)
+		else:
+			SticksNetwork.send_to_server({"type": "rollback_request"})
+	elif mode == "offer":
+		if SticksNetwork.is_host:
+			_resolve_rollback(true)
+		else:
+			SticksNetwork.send_to_server({"type": "rollback_response", "agree": true})
+
+
+func _on_rollback_dialog_canceled() -> void:
+	var mode: String = rollback_dialog_mode
+	rollback_dialog_mode = ""
+	if mode == "offer":
+		if SticksNetwork.is_host:
+			_resolve_rollback(false)
+		else:
+			SticksNetwork.send_to_server({"type": "rollback_response", "agree": false})
+
+
+func _begin_rollback_request(requester_id: int) -> void:
+	if rollback_pending or not _can_player_request_rollback(requester_id):
+		return
+	rollback_pending = true
+	rollback_requester_id = requester_id
+	rollback_responder_id = active_players[1 - active_players.find(requester_id)]
+	_refresh()
+	if SticksNetwork.singleplayer:
+		_apply_rollback()
+	else:
+		_publish_lobby("Rollback request sent.")
+		if rollback_responder_id == HOST_PLAYER_ID:
+			_show_rollback_offer()
+		else:
+			SticksNetwork.send_to_peer(rollback_responder_id, {
+				"type": "rollback_offer",
+				"requester": _player_name(requester_id),
+			})
+
+
+func _can_player_request_rollback(peer_id: int) -> bool:
+	var player: int = active_players.find(peer_id)
+	return (
+		player >= 0
+		and not state.is_empty()
+		and state["winner"] < 0
+		and state["turn"] == player
+		and not rollback_snapshot.is_empty()
+	)
+
+
+func _show_rollback_offer() -> void:
+	rollback_dialog_mode = "offer"
+	rollback_dialog.title = "Rollback request"
+	rollback_dialog.dialog_text = "%s asked to undo the last two turns. Agree?" % _player_name(
+		rollback_requester_id
+	)
+	rollback_dialog.ok_button_text = "Agree"
+	rollback_dialog.cancel_button_text = "Decline"
+	rollback_dialog.popup_centered()
+
+
+func _resolve_rollback(agreed: bool) -> void:
+	if not rollback_pending:
+		return
+	var requester_name: String = _player_name(rollback_requester_id)
+	rollback_pending = false
+	rollback_requester_id = -1
+	rollback_responder_id = -1
+	if agreed:
+		_apply_rollback()
+	else:
+		_log_event("%s's rollback request was declined." % requester_name)
+		_publish_lobby("Rollback declined.")
+
+
+func _apply_rollback() -> void:
+	if rollback_snapshot.is_empty():
+		return
+	state = rollback_snapshot.duplicate(true)
+	_reset_turn_history()
+	rollback_pending = false
+	rollback_requester_id = -1
+	rollback_responder_id = -1
+	selected_source = -1
+	last_preview_text = ""
+	_clear_spectator_choices()
+	_log_event("The last two turns were rolled back by agreement.")
+	if SticksNetwork.singleplayer:
+		status_label.text = "The AI agreed to roll back the last two turns."
+		_refresh()
+		if state["winner"] < 0 and state["turn"] == 1:
+			get_tree().create_timer(0.4).timeout.connect(_take_ai_turn)
+	else:
+		_publish_lobby("Last two turns rolled back.")
+
+
+func _publish_choice_preview(choice: String) -> void:
+	if not _is_local_turn() or choice == last_preview_text:
+		return
+	last_preview_text = choice
+	if SticksNetwork.singleplayer:
+		return
+	var preview: Dictionary = {
+		"player_id": local_id,
+		"choice": choice,
+	}
+	if SticksNetwork.is_host:
+		_receive_spectator_preview(preview)
+		for peer_id: int in SticksNetwork.peer_players:
+			if not active_players.has(peer_id):
+				SticksNetwork.send_to_peer(peer_id, {"type": "preview", "preview": preview})
+	else:
+		SticksNetwork.send_to_server({"type": "preview", "choice": choice})
+
+
+func _receive_spectator_preview(preview: Dictionary) -> void:
+	if local_player >= 0:
+		return
+	var player_id: int = int(preview.get("player_id", -1))
+	if not active_players.has(player_id):
+		return
+	spectator_choices[player_id] = str(preview.get("choice", ""))
+	latest_spectator_choice_player = player_id
+	_refresh_choice_label()
+
+
+func _clear_spectator_choices() -> void:
+	spectator_choices.clear()
+	latest_spectator_choice_player = -1
+	_refresh_choice_label()
+
+
+func _reset_turn_history() -> void:
+	turn_history.clear()
+	turn_history.append(state.duplicate(true))
+	rollback_snapshot.clear()
+	rollback_available = false
+
+
+func _refresh_choice_label() -> void:
+	if (
+		local_player >= 0
+		or latest_spectator_choice_player < 0
+		or not spectator_choices.has(latest_spectator_choice_player)
+	):
+		choice_label.text = ""
+		return
+	var latest_player: int = latest_spectator_choice_player
+	choice_label.text = "%s's last choice: %s" % [
+		_player_name(latest_player),
+		str(spectator_choices[latest_player]),
+	]
+
+
+func _is_local_turn() -> bool:
+	return (
+		not state.is_empty()
+		and local_player >= 0
+		and state["winner"] < 0
+		and state["turn"] == local_player
+	)
+
+
+func _hand_name(hand: int) -> String:
+	return "left" if hand == 0 else "right"
+
+
+func _own_hand_total() -> int:
+	if local_player < 0 or state.is_empty():
+		return 0
+	return int(state["hands"][local_player][0]) + int(state["hands"][local_player][1])
 
 
 func _play_again() -> void:
 	if connection_closed or state.is_empty() or state["winner"] < 0:
 		return
 	if not active_players.has(local_id):
+		return
+	if SticksNetwork.singleplayer:
+		state = SticksRules.new_game(host_settings)
+		_reset_turn_history()
+		_clear_spectator_choices()
+		_log_event("A new singleplayer game started.")
+		status_label.text = "Playing against AI."
+		_refresh()
 		return
 	if SticksNetwork.is_host:
 		_advance_match()
@@ -301,6 +755,11 @@ func _advance_match() -> void:
 	lobby_queue = next_queue
 	active_players.clear()
 	state.clear()
+	turn_history.clear()
+	rollback_snapshot.clear()
+	rollback_available = false
+	last_preview_text = ""
+	_clear_spectator_choices()
 	_start_next_match("A new game is starting.")
 
 
@@ -321,6 +780,7 @@ func _on_peer_left(peer_id: int) -> void:
 	if not SticksNetwork.is_host:
 		return
 	var quit_name: String = _player_name(peer_id)
+	_append_event("%s left the lobby." % quit_name)
 	var queue_index: int = lobby_queue.find(peer_id)
 	if queue_index >= 0:
 		lobby_queue.remove_at(queue_index)
@@ -333,6 +793,7 @@ func _on_peer_left(peer_id: int) -> void:
 			lobby_queue.push_front(survivor_id)
 		if not state.is_empty():
 			state["winner"] = 1 - quit_player
+			_append_event("%s won by forfeit." % _player_name(survivor_id))
 		var quit_message: String = "%s quit." % quit_name
 		if lobby_queue.size() >= 2:
 			_start_next_match("%s The next game is starting." % quit_message)
@@ -353,42 +814,71 @@ func _on_server_message(peer_id: int, message: Dictionary) -> void:
 			var requested_name: String = _clean_player_name(str(message.get("name", "")))
 			if not requested_name.is_empty():
 				player_names[peer_id] = requested_name
+			_append_event("%s joined the lobby." % _player_name(peer_id))
 			_publish_lobby("%s joined the lobby." % _player_name(peer_id))
 		"action":
 			var player: int = active_players.find(peer_id)
 			if player < 0:
 				SticksNetwork.send_to_peer(peer_id, {"type": "error", "message": "Spectators cannot take game actions."})
 				return
-			var error: String = SticksRules.apply_action(state, player, message.get("action", {}))
-			if not error.is_empty():
-				SticksNetwork.send_to_peer(peer_id, {"type": "error", "message": error})
-				return
-			var result_message: String = "Game in progress."
-			if state["winner"] >= 0:
-				result_message = "%s wins! Press Play Again to continue." % _player_name(
-					active_players[int(state["winner"])]
-				)
-			_publish_lobby(result_message)
+			_apply_host_action(player, message.get("action", {}), true, peer_id)
 		"play_again":
 			if active_players.has(peer_id):
 				_advance_match()
+		"toggle_queue":
+			_toggle_host_queue(peer_id)
+		"chat":
+			if SticksNetwork.peer_players.has(peer_id):
+				_handle_chat(peer_id, str(message.get("message", "")))
+		"preview":
+			if active_players.has(peer_id) and not state.is_empty() and state["turn"] == active_players.find(peer_id) and state["winner"] < 0:
+				_broadcast_spectator_preview(peer_id, str(message.get("choice", "")))
+		"rollback_request":
+			_begin_rollback_request(peer_id)
+		"rollback_response":
+			if peer_id == rollback_responder_id:
+				_resolve_rollback(bool(message.get("agree", false)))
 
 
 func _on_client_message(message: Dictionary) -> void:
 	match message.get("type", ""):
 		"lobby":
 			var previous_player: int = local_player
+			var previous_active: Array[int] = active_players.duplicate()
+			var previous_winner: int = int(state.get("winner", -1))
+			var previous_turn: int = int(state.get("turn", -1))
 			var received_state: Variant = message.get("state")
 			state = received_state if received_state is Dictionary else {}
 			local_id = int(message.get("local_id", -1))
 			lobby_queue = _int_array(message.get("queue", []))
 			active_players = _int_array(message.get("active", []))
 			player_names = _name_dictionary(message.get("names", {}))
+			if previous_active != active_players or (previous_winner >= 0 and state.get("winner", -1) < 0) or message.get("message", "") == "Last two turns rolled back.":
+				_clear_spectator_choices()
+			event_log = _string_array(message.get("events", []))
+			rollback_available = bool(message.get("rollback_available", false))
+			rollback_pending = bool(message.get("rollback_pending", false))
 			local_player = active_players.find(local_id)
+			if previous_turn != int(state.get("turn", -1)):
+				last_preview_text = ""
 			if previous_player != local_player:
 				selected_source = -1
+				last_preview_text = ""
 			status_label.text = str(message.get("message", ""))
+			_render_event_log()
 			_refresh()
+		"preview":
+			var received_preview: Variant = message.get("preview", {})
+			if received_preview is Dictionary:
+				_receive_spectator_preview(received_preview)
+		"rollback_offer":
+			rollback_requester_id = -1
+			rollback_dialog_mode = "offer"
+			rollback_dialog.title = "Rollback request"
+			rollback_dialog.dialog_text = "%s asked to undo the last two turns. Agree?" % str(message.get("requester", "Your opponent"))
+			rollback_dialog.ok_button_text = "Agree"
+			rollback_dialog.cancel_button_text = "Decline"
+			rollback_dialog.popup_centered()
 		"error":
 			status_label.text = str(message.get("message", "The action was rejected."))
 
@@ -428,6 +918,12 @@ func _start_next_match(message: String) -> void:
 	var second_player: int = lobby_queue.pop_front()
 	active_players = [first_player, second_player]
 	state = SticksRules.new_game(host_settings)
+	_reset_turn_history()
+	rollback_pending = false
+	rollback_requester_id = -1
+	rollback_responder_id = -1
+	last_preview_text = ""
+	_clear_spectator_choices()
 	_publish_lobby(message)
 
 
@@ -446,6 +942,9 @@ func _lobby_message(recipient_id: int, message: String) -> Dictionary:
 		"queue": lobby_queue,
 		"active": active_players,
 		"names": _wire_name_dictionary(),
+		"events": event_log,
+		"rollback_available": rollback_available,
+		"rollback_pending": rollback_pending,
 		"local_id": recipient_id,
 		"message": message,
 	}
@@ -453,15 +952,27 @@ func _lobby_message(recipient_id: int, message: String) -> Dictionary:
 
 func _receive_lobby(message: Dictionary) -> void:
 	var previous_player: int = local_player
+	var previous_active: Array[int] = active_players.duplicate()
+	var previous_winner: int = int(state.get("winner", -1))
+	var previous_turn: int = int(state.get("turn", -1))
 	state = message["state"].duplicate(true)
 	local_id = int(message["local_id"])
 	lobby_queue = _int_array(message["queue"])
 	active_players = _int_array(message["active"])
 	player_names = _name_dictionary(message["names"])
+	if previous_active != active_players or (previous_winner >= 0 and state.get("winner", -1) < 0) or message.get("message", "") == "Last two turns rolled back.":
+		_clear_spectator_choices()
+	event_log = _string_array(message.get("events", []))
+	rollback_available = bool(message.get("rollback_available", false))
+	rollback_pending = bool(message.get("rollback_pending", false))
 	local_player = active_players.find(local_id)
 	if previous_player != local_player:
 		selected_source = -1
+		last_preview_text = ""
+	if previous_turn != int(state.get("turn", -1)):
+		last_preview_text = ""
 	status_label.text = str(message["message"])
+	_render_event_log()
 	_refresh()
 
 
@@ -479,6 +990,26 @@ func _name_dictionary(value: Variant) -> Dictionary:
 		for key in value:
 			result[int(key)] = str(value[key])
 	return result
+
+
+func _string_array(value: Variant) -> Array[String]:
+	var result: Array[String] = []
+	if value is Array:
+		for item in value:
+			result.append(str(item))
+	return result
+
+
+func _broadcast_spectator_preview(peer_id: int, choice: String) -> void:
+	var preview: Dictionary = {
+		"player_id": peer_id,
+		"choice": choice.left(120),
+	}
+	if not active_players.has(local_id):
+		_receive_spectator_preview(preview)
+	for spectator_id: int in SticksNetwork.peer_players:
+		if not active_players.has(spectator_id):
+			SticksNetwork.send_to_peer(spectator_id, {"type": "preview", "preview": preview})
 
 
 func _wire_name_dictionary() -> Dictionary:
@@ -553,7 +1084,7 @@ func _refresh() -> void:
 		]
 	else:
 		lobby_label.text = "Queue: %s" % (
-			", ".join(waiting_order) if not waiting_order.is_empty() else _player_name(local_id)
+			", ".join(waiting_order) if not waiting_order.is_empty() else "Nobody"
 		)
 
 	if not ready:
@@ -565,6 +1096,8 @@ func _refresh() -> void:
 				hand_values[player][hand]["label"].text = "-"
 		_set_actions_enabled(false)
 		play_again_button.hide()
+		queue_button.hide()
+		rollback_button.hide()
 		_update_split_right()
 		return
 
@@ -600,6 +1133,12 @@ func _refresh() -> void:
 
 	_refresh_actions()
 	play_again_button.visible = winner >= 0 and active_players.has(local_id) and not connection_closed
+	queue_button.visible = local_player < 0 and not connection_closed and not SticksNetwork.singleplayer
+	queue_button.text = "Leave queue" if lobby_queue.has(local_id) else "Join queue"
+	rollback_button.visible = _is_local_turn()
+	rollback_button.disabled = not rollback_available or rollback_pending
+	menu_button.text = "Main menu" if SticksNetwork.singleplayer else "Leave lobby"
+	_refresh_choice_label()
 	_update_split_right()
 
 
@@ -662,23 +1201,31 @@ func _set_actions_enabled(enabled: bool) -> void:
 	split_button.disabled = not enabled
 
 
-func _update_split_right(_value: float = 0.0) -> void:
+func _update_split_right(value: float = -1.0) -> void:
 	if state.is_empty() or local_player < 0:
 		split_right_label.text = "Right hand: -"
 		return
 	var hands: Array = state["hands"][local_player]
 	var right: int = hands[0] + hands[1] - int(split_left.value)
 	split_right_label.text = "Right hand: %d" % right
+	if value >= 0.0 and ui_built and _is_local_turn():
+		_publish_choice_preview("Set split to %d left, %d right." % [
+			int(split_left.value),
+			right,
+		])
 
 
 func _player_name(peer_id: int) -> String:
 	if peer_id == HOST_PLAYER_ID:
 		return str(player_names.get(peer_id, "Player 1"))
+	if peer_id == AI_PLAYER_ID:
+		return "AI"
 	return str(player_names.get(peer_id, "Player %d" % (peer_id + 1)))
 
 
 func _return_to_menu() -> void:
 	LowLevelNetworkHandler.stop_network()
 	SticksNetwork.is_host = false
+	SticksNetwork.singleplayer = false
 	connection_closed = false
 	get_tree().change_scene_to_file("res://sticks/scenes/main_menu.tscn")
