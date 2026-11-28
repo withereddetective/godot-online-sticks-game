@@ -21,6 +21,7 @@ LowLevelNetworkHandler="*uid://bam25yk27syek"
 ClientNetworkGlobals="*uid://b13aktthh78rd"
 ServerNetworkGlobals="*uid://bubsvuyrbdxi2"
 SticksNetwork="*res://sticks/scripts/sticks_network.gd"
+PlayerSettings="*res://sticks/scripts/player_settings.gd"
 
 [display]
 

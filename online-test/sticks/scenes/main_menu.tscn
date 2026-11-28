@@ -57,6 +57,14 @@ text = "Singleplayer"
 visible = false
 layout_mode = 2
 
+[node name="PlayerColorLabel" type="Label" parent="CenterContainer/VBoxContainer/SingleplayerMenu"]
+layout_mode = 2
+text = "Your name color"
+
+[node name="PlayerColorPicker" type="Button" parent="CenterContainer/VBoxContainer/SingleplayerMenu"]
+layout_mode = 2
+text = "Choose name color"
+
 [node name="SettingsButton1" type="CheckButton" parent="CenterContainer/VBoxContainer/SingleplayerMenu"]
 layout_mode = 2
 text = "Hand is out on Exactly 5"
@@ -69,6 +77,21 @@ text = "Splitting / combining uses your turn"
 layout_mode = 2
 text = "Hitting Yourself"
 
+[node name="AllowSwearing" type="CheckButton" parent="CenterContainer/VBoxContainer/SingleplayerMenu"]
+layout_mode = 2
+text = "Allow swearing in chat"
+
+[node name="AIDifficultyLabel" type="Label" parent="CenterContainer/VBoxContainer/SingleplayerMenu"]
+layout_mode = 2
+text = "AI difficulty"
+
+[node name="AIDifficulty" type="OptionButton" parent="CenterContainer/VBoxContainer/SingleplayerMenu"]
+layout_mode = 2
+
+[node name="AIFirst" type="CheckButton" parent="CenterContainer/VBoxContainer/SingleplayerMenu"]
+layout_mode = 2
+text = "AI goes first"
+
 [node name="BeginButton" type="Button" parent="CenterContainer/VBoxContainer/SingleplayerMenu"]
 layout_mode = 2
 text = "Begin"
@@ -80,6 +103,14 @@ text = "Back"
 [node name="HostMenu" type="VBoxContainer" parent="CenterContainer/VBoxContainer"]
 visible = false
 layout_mode = 2
+
+[node name="PlayerColorLabel" type="Label" parent="CenterContainer/VBoxContainer/HostMenu"]
+layout_mode = 2
+text = "Your name color"
+
+[node name="PlayerColorPicker" type="Button" parent="CenterContainer/VBoxContainer/HostMenu"]
+layout_mode = 2
+text = "Choose name color"
 
 [node name="NameInput" type="LineEdit" parent="CenterContainer/VBoxContainer/HostMenu"]
 layout_mode = 2
@@ -97,6 +128,10 @@ text = "Splitting / combining uses your turn"
 [node name="SettingsButton3" type="CheckButton" parent="CenterContainer/VBoxContainer/HostMenu"]
 layout_mode = 2
 text = "Hitting Yourself"
+
+[node name="AllowSwearing" type="CheckButton" parent="CenterContainer/VBoxContainer/HostMenu"]
+layout_mode = 2
+text = "Allow swearing in chat"
 
 [node name="PortInput" type="SpinBox" parent="CenterContainer/VBoxContainer/HostMenu"]
 layout_mode = 2
@@ -116,6 +151,14 @@ text = "Back"
 [node name="JoinMenu" type="VBoxContainer" parent="CenterContainer/VBoxContainer"]
 visible = false
 layout_mode = 2
+
+[node name="PlayerColorLabel" type="Label" parent="CenterContainer/VBoxContainer/JoinMenu"]
+layout_mode = 2
+text = "Your name color"
+
+[node name="PlayerColorPicker" type="Button" parent="CenterContainer/VBoxContainer/JoinMenu"]
+layout_mode = 2
+text = "Choose name color"
 
 [node name="Instructions" type="Label" parent="CenterContainer/VBoxContainer/JoinMenu"]
 custom_minimum_size = Vector2(420, 0)
@@ -152,3 +195,20 @@ text = "Back"
 [node name="StatusLabel" type="Label" parent="CenterContainer/VBoxContainer"]
 layout_mode = 2
 horizontal_alignment = 1
+
+[node name="FooterButtons" type="HBoxContainer" parent="."]
+anchors_preset = 10
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -54.0
+grow_vertical = 0
+alignment = 1
+
+[node name="SettingsButton" type="Button" parent="FooterButtons"]
+layout_mode = 2
+text = "Settings"
+
+[node name="CreditsButton" type="Button" parent="FooterButtons"]
+layout_mode = 2
+text = "Credits"

@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://b51bd7ublxqq1"
+path="res://.godot/imported/Kevin MacLeod Constance.mp3-a87ce2dae28936ea170e81221525dcc3.mp3str"
+
+[deps]
+
+source_file="res://assets/music/Kevin MacLeod Constance.mp3"
+dest_files=["res://.godot/imported/Kevin MacLeod Constance.mp3-a87ce2dae28936ea170e81221525dcc3.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

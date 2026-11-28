@@ -6,17 +6,24 @@ const WIN_SCORE: float = 100000.0
 const SEARCH_INFINITY: float = 1000000000.0
 
 
-static func choose_action(game_state: Dictionary, player: int) -> Dictionary:
+static func choose_action(
+	game_state: Dictionary,
+	player: int,
+	difficulty: String = "hard"
+) -> Dictionary:
 	var actions: Array[Dictionary] = _legal_actions(game_state, player)
 	if actions.is_empty():
 		return {}
+	if difficulty == "easy":
+		return actions[randi_range(0, actions.size() - 1)]
 
 	var best_action: Dictionary = actions[0]
 	var cache: Dictionary = {}
 	var path: Dictionary = {}
 	var nodes: Array[int] = [0]
 	var budget_exhausted: Array[bool] = [false]
-	for depth in range(1, MAX_SEARCH_DEPTH + 1):
+	var search_depth: int = 3 if difficulty == "medium" else MAX_SEARCH_DEPTH
+	for depth in range(1, search_depth + 1):
 		var depth_best_action: Dictionary = best_action
 		var depth_best_score: float = -SEARCH_INFINITY
 		var alpha: float = -SEARCH_INFINITY

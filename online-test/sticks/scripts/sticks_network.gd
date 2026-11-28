@@ -21,7 +21,9 @@ var singleplayer_settings: Dictionary = {
 var host_settings: Dictionary = {}
 var peer_players: Dictionary = {}
 var peer_names: Dictionary = {}
+var peer_colors: Dictionary = {}
 var local_player_name: String = ""
+var local_player_color: String = "#ffffff"
 var client_is_connected: bool = false
 var network_port: int = 42869
 
@@ -36,29 +38,43 @@ func _ready() -> void:
 	LowLevelNetworkHandler.on_connection_failed.connect(_on_client_connection_failed)
 
 
-func start_host(port: int, settings: Dictionary, player_name: String = "") -> bool:
+func start_host(
+	port: int,
+	settings: Dictionary,
+	player_name: String = "",
+	player_color: Color = Color.WHITE
+) -> bool:
 	LowLevelNetworkHandler.stop_network()
 	is_host = true
 	singleplayer = false
 	network_port = port
 	host_settings = settings.duplicate(true)
 	local_player_name = _clean_player_name(player_name)
+	local_player_color = "#" + player_color.to_html(false).trim_prefix("#")
 	client_is_connected = false
 	peer_players.clear()
 	peer_names.clear()
+	peer_colors.clear()
 	LowLevelNetworkHandler.start_server("0.0.0.0", port)
 	return LowLevelNetworkHandler.connection != null
 
 
-func start_client(address: String, port: int, player_name: String = "") -> bool:
+func start_client(
+	address: String,
+	port: int,
+	player_name: String = "",
+	player_color: Color = Color.WHITE
+) -> bool:
 	LowLevelNetworkHandler.stop_network()
 	is_host = false
 	singleplayer = false
 	network_port = port
 	local_player_name = _clean_player_name(player_name)
+	local_player_color = "#" + player_color.to_html(false).trim_prefix("#")
 	client_is_connected = false
 	peer_players.clear()
 	peer_names.clear()
+	peer_colors.clear()
 	LowLevelNetworkHandler.start_client(address, port)
 	return LowLevelNetworkHandler.connection != null
 
@@ -92,6 +108,7 @@ func _on_peer_disconnected(peer_id: int) -> void:
 	if peer_players.erase(peer_id):
 		peer_left.emit(peer_id)
 	peer_names.erase(peer_id)
+	peer_colors.erase(peer_id)
 
 
 func _on_server_packet(peer_id: int, data: PackedByteArray) -> void:
@@ -101,6 +118,7 @@ func _on_server_packet(peer_id: int, data: PackedByteArray) -> void:
 	if not message.is_empty():
 		if message.get("type", "") == "register":
 			peer_names[peer_id] = _clean_player_name(str(message.get("name", "")))
+			peer_colors[peer_id] = _clean_player_color(str(message.get("color", "#ffffff")))
 		server_message.emit(peer_id, message)
 
 
@@ -127,6 +145,10 @@ func _on_client_connection_failed() -> void:
 
 func _clean_player_name(player_name: String) -> String:
 	return player_name.strip_edges().left(24)
+
+
+func _clean_player_color(value: String) -> String:
+	return "#" + Color.from_string(value, Color.WHITE).to_html(false).trim_prefix("#")
 
 
 func _encode_message(message: Dictionary) -> PackedByteArray:

@@ -7,6 +7,15 @@ const STICK_TEXTURES: Array[Texture2D] = [
 	preload("res://assets/four_stick.png"),
 ]
 const STICKS_AI = preload("res://sticks/scripts/sticks_ai.gd")
+const MUSIC_TRACKS: Array[AudioStream] = [
+	preload("res://assets/music/Kevin MacLeod Chee Zee Cave.mp3"),
+	preload("res://assets/music/Kevin MacLeod Constance.mp3"),
+	preload("res://assets/music/Kevin MacLeod Lightless Dawn.mp3"),
+	preload("res://assets/music/Kevin MacLeod New Friendly.mp3"),
+	preload("res://assets/music/Kevin MacLeod Shiny Tech.mp3"),
+]
+const CHAT_MODERATION_PATH: String = "res://sticks/data/chat_moderation.json"
+const AI_RESPONSES_PATH: String = "res://sticks/data/ai_responses.json"
 const HOST_PLAYER_ID: int = 256 # Outside ENet's 0-255 peer ID range.
 const AI_PLAYER_ID: int = -1
 const MAX_LOG_ENTRIES: int = 80
@@ -18,6 +27,7 @@ var state: Dictionary = {}
 var lobby_queue: Array[int] = []
 var active_players: Array[int] = []
 var player_names: Dictionary = {}
+var player_colors: Dictionary = {}
 var host_settings: Dictionary = {}
 var selected_source: int = -1
 var connection_closed: bool = false
@@ -29,6 +39,7 @@ var rollback_pending: bool = false
 var rollback_available: bool = false
 var rollback_requester_id: int = -1
 var rollback_responder_id: int = -1
+var rollback_denied_player_id: int = -1
 var rollback_dialog_mode: String = ""
 var event_log: Array[String] = []
 var spectator_choices: Dictionary = {}
@@ -37,13 +48,13 @@ var last_preview_text: String = ""
 var ui_built: bool = false
 var event_log_scroll: ScrollContainer
 
-var status_label: Label
-var lobby_label: Label
-var turn_label: Label
-var choice_label: Label
-var event_log_label: Label
+var status_label: RichTextLabel
+var lobby_label: RichTextLabel
+var turn_label: RichTextLabel
+var choice_label: RichTextLabel
+var event_log_label: RichTextLabel
 var chat_input: LineEdit
-var player_labels: Array[Label] = []
+var player_labels: Array[RichTextLabel] = []
 var hand_values: Array = [[], []]
 var source_buttons: Array[Button] = []
 var opponent_buttons: Array[Button] = []
@@ -54,12 +65,21 @@ var split_button: Button
 var play_again_button: Button
 var queue_button: Button
 var rollback_button: Button
+var forfeit_button: Button
 var rollback_dialog: ConfirmationDialog
 var menu_button: Button
+var music_player: AudioStreamPlayer
+var music_track_index: int = -1
+var moderation_words: Dictionary = {}
+var ai_responses: Dictionary = {}
+var ai_result_spoken: bool = false
 
 
 func _ready() -> void:
 	_build_ui()
+	_load_chat_moderation()
+	_load_ai_responses()
+	_start_background_music()
 	SticksNetwork.peer_joined.connect(_on_peer_joined)
 	SticksNetwork.peer_left.connect(_on_peer_left)
 	SticksNetwork.server_message.connect(_on_server_message)
@@ -71,17 +91,22 @@ func _ready() -> void:
 	if SticksNetwork.singleplayer:
 		local_id = HOST_PLAYER_ID
 		local_player = 0
-		player_names[HOST_PLAYER_ID] = "You"
+		player_names[HOST_PLAYER_ID] = _display_name(SticksNetwork.local_player_name, "You")
+		player_colors[HOST_PLAYER_ID] = SticksNetwork.local_player_color
 		player_names[AI_PLAYER_ID] = "AI"
+		player_colors[AI_PLAYER_ID] = "#ffffff"
 		host_settings = SticksNetwork.singleplayer_settings.duplicate(true)
 		active_players = [HOST_PLAYER_ID, AI_PLAYER_ID]
-		state = SticksRules.new_game(host_settings)
+		_start_singleplayer_game()
 		_reset_turn_history()
 		_log_event("Singleplayer game started.")
 		status_label.text = "Playing against AI."
+		if int(state["turn"]) == 1:
+			get_tree().create_timer(0.4).timeout.connect(_take_ai_turn)
 	elif SticksNetwork.is_host:
 		local_id = HOST_PLAYER_ID
 		player_names[HOST_PLAYER_ID] = _display_name(SticksNetwork.local_player_name, "Player 1")
+		player_colors[HOST_PLAYER_ID] = SticksNetwork.local_player_color
 		host_settings = SticksNetwork.host_settings.duplicate(true)
 		lobby_queue = [HOST_PLAYER_ID]
 		_log_event("%s joined the lobby." % _player_name(HOST_PLAYER_ID))
@@ -97,6 +122,149 @@ func _ready() -> void:
 		if SticksNetwork.client_is_connected:
 			_register_local_player()
 	_refresh()
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if chat_input != null and chat_input.has_focus():
+		return
+	if PlayerSettings.event_matches("chat", event):
+		chat_input.grab_focus()
+	elif PlayerSettings.event_matches("attack_left", event):
+		if not source_buttons[0].disabled:
+			_select_source(0)
+	elif PlayerSettings.event_matches("attack_right", event):
+		if not source_buttons[1].disabled:
+			_select_source(1)
+	elif PlayerSettings.event_matches("target_left", event):
+		if not opponent_buttons[0].disabled:
+			_hit_opponent(0)
+	elif PlayerSettings.event_matches("target_right", event):
+		if not opponent_buttons[1].disabled:
+			_hit_opponent(1)
+	elif PlayerSettings.event_matches("split_increase", event):
+		if split_left.editable:
+			split_left.value = minf(split_left.max_value, split_left.value + 1.0)
+	elif PlayerSettings.event_matches("split_decrease", event):
+		if split_left.editable:
+			split_left.value = maxf(split_left.min_value, split_left.value - 1.0)
+	elif PlayerSettings.event_matches("split", event):
+		if not split_button.disabled:
+			_split_hands()
+	elif PlayerSettings.event_matches("rollback", event):
+		if not rollback_button.disabled and rollback_button.visible:
+			_request_rollback_confirmation()
+	elif PlayerSettings.event_matches("forfeit", event):
+		if forfeit_button.visible and not forfeit_button.disabled:
+			_forfeit_match()
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+
+func _start_singleplayer_game() -> void:
+	state = SticksRules.new_game(host_settings)
+	if bool(host_settings.get("ai_go_first", false)):
+		state["turn"] = 1
+	ai_result_spoken = false
+
+
+func _start_background_music() -> void:
+	music_player = AudioStreamPlayer.new()
+	music_player.finished.connect(_play_next_music_track)
+	add_child(music_player)
+	_play_next_music_track()
+
+
+func _play_next_music_track() -> void:
+	music_track_index = (music_track_index + 1) % MUSIC_TRACKS.size()
+	music_player.stream = MUSIC_TRACKS[music_track_index]
+	music_player.play()
+
+
+func _load_chat_moderation() -> void:
+	var parsed: Variant = _load_json(CHAT_MODERATION_PATH)
+	if parsed is Dictionary:
+		moderation_words = parsed
+		if not moderation_words.get("curses", []) is Array or not moderation_words.get("slurs", []) is Array:
+			push_error("Chat moderation data must provide curses and slurs arrays.")
+			moderation_words = {"curses": [], "slurs": []}
+	else:
+		moderation_words = {"curses": [], "slurs": []}
+
+
+func _load_ai_responses() -> void:
+	var parsed: Variant = _load_json(AI_RESPONSES_PATH)
+	if parsed is Dictionary:
+		ai_responses = parsed
+	else:
+		ai_responses = {}
+
+
+func _load_json(path: String) -> Variant:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		push_error("Could not read data file %s: %s" % [path, error_string(FileAccess.get_open_error())])
+		return null
+	var parsed: Variant = JSON.parse_string(file.get_as_text())
+	if parsed == null:
+		push_error("Could not parse JSON data file: %s" % path)
+	return parsed
+
+
+func _ai_speak(scenario: String) -> void:
+	var difficulty: String = str(host_settings.get("ai_difficulty", "hard"))
+	var difficulty_responses: Variant = ai_responses.get(difficulty, {})
+	if not difficulty_responses is Dictionary:
+		push_error("AI response data is missing difficulty: %s" % difficulty)
+		return
+	var responses: Variant = difficulty_responses.get(scenario, [])
+	if not responses is Array or responses.is_empty():
+		push_error("AI response data is missing scenario: %s" % scenario)
+		return
+	_log_event("[color=#ffffff]AI[/color]: %s" % _escape_bbcode(str(responses[randi_range(0, responses.size() - 1)])))
+
+
+func _moderate_chat(content: String) -> Dictionary:
+	var banned_words: Dictionary = {}
+	var banned: bool = false
+	var word_lists: Array = [moderation_words.get("slurs", [])]
+	if not bool(host_settings.get("allow_swearing", false)):
+		word_lists.append(moderation_words.get("curses", []))
+	for word_list: Variant in word_lists:
+		if not word_list is Array:
+			continue
+		for word_value: Variant in word_list:
+			var word: String = str(word_value).strip_edges().to_lower()
+			if word.is_empty() or word.contains(" "):
+				push_warning("Ignoring invalid chat moderation word: %s" % str(word_value))
+				continue
+			banned_words[word] = true
+
+	var filtered: String = ""
+	var index: int = 0
+	while index < content.length():
+		if not _is_chat_word_character(content.substr(index, 1)):
+			filtered += content.substr(index, 1)
+			index += 1
+			continue
+		var word_start: int = index
+		while index < content.length() and _is_chat_word_character(content.substr(index, 1)):
+			index += 1
+		var word: String = content.substr(word_start, index - word_start)
+		if banned_words.has(word.to_lower()):
+			filtered += "fiddlesticks"
+			banned = true
+		else:
+			filtered += word
+	return {"text": filtered, "banned": banned}
+
+
+func _is_chat_word_character(character: String) -> bool:
+	return (
+		character == "_"
+		or character.to_lower() != character.to_upper()
+		or character.is_valid_int()
+	)
 
 
 func _build_ui() -> void:
@@ -137,16 +305,22 @@ func _build_ui() -> void:
 	instructions.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	layout.add_child(instructions)
 
-	lobby_label = Label.new()
+	lobby_label = RichTextLabel.new()
+	lobby_label.bbcode_enabled = true
+	lobby_label.fit_content = true
 	lobby_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lobby_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	layout.add_child(lobby_label)
 
-	turn_label = Label.new()
+	turn_label = RichTextLabel.new()
+	turn_label.bbcode_enabled = true
+	turn_label.fit_content = true
 	turn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	layout.add_child(turn_label)
 
-	choice_label = Label.new()
+	choice_label = RichTextLabel.new()
+	choice_label.bbcode_enabled = true
+	choice_label.fit_content = true
 	choice_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	choice_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	layout.add_child(choice_label)
@@ -161,7 +335,9 @@ func _build_ui() -> void:
 		board.alignment = BoxContainer.ALIGNMENT_CENTER
 		board.add_theme_constant_override("separation", 4)
 		player_boards.add_child(board)
-		var player_label := Label.new()
+		var player_label := RichTextLabel.new()
+		player_label.bbcode_enabled = true
+		player_label.fit_content = true
 		player_label.custom_minimum_size.x = 140
 		player_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		player_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -281,7 +457,16 @@ func _build_ui() -> void:
 	rollback_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	layout.add_child(rollback_button)
 
-	status_label = Label.new()
+	forfeit_button = Button.new()
+	forfeit_button.hide()
+	forfeit_button.text = "Forfeit"
+	forfeit_button.pressed.connect(_forfeit_match)
+	forfeit_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	layout.add_child(forfeit_button)
+
+	status_label = RichTextLabel.new()
+	status_label.bbcode_enabled = true
+	status_label.fit_content = true
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	layout.add_child(status_label)
@@ -328,7 +513,9 @@ func _build_event_chat_panel() -> void:
 	event_log_scroll.clip_contents = true
 	contents.add_child(event_log_scroll)
 
-	event_log_label = Label.new()
+	event_log_label = RichTextLabel.new()
+	event_log_label.bbcode_enabled = true
+	event_log_label.fit_content = true
 	event_log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	event_log_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	event_log_label.size_flags_vertical = Control.SIZE_SHRINK_END
@@ -402,6 +589,7 @@ func _apply_host_action(
 		return
 	if int(state["turn"]) != previous_turn:
 		turn_history.append(state.duplicate(true))
+		rollback_denied_player_id = -1
 		while turn_history.size() > 3:
 			turn_history.pop_front()
 		rollback_available = turn_history.size() >= 3
@@ -415,6 +603,9 @@ func _apply_host_action(
 			active_players[int(state["winner"])]
 		)
 		_log_event("%s won the game." % _player_name(active_players[int(state["winner"])]))
+		if SticksNetwork.singleplayer and not ai_result_spoken:
+			_ai_speak("ai_wins" if int(state["winner"]) == 1 else "ai_loses")
+			ai_result_spoken = true
 	if SticksNetwork.singleplayer:
 		status_label.text = message
 		_refresh()
@@ -431,7 +622,11 @@ func _take_ai_turn() -> void:
 	for action_index in 2:
 		if state["winner"] >= 0 or state["turn"] != 1:
 			return
-		var action: Dictionary = STICKS_AI.choose_action(state, 1)
+		var action: Dictionary = STICKS_AI.choose_action(
+			state,
+			1,
+			str(host_settings.get("ai_difficulty", "hard"))
+		)
 		if action.is_empty():
 			push_error("AI could not find a legal move.")
 			return
@@ -441,6 +636,39 @@ func _take_ai_turn() -> void:
 		if not state["split_used"]:
 			push_error("AI move did not end its turn.")
 			return
+
+
+func _forfeit_match() -> void:
+	if local_player < 0 or state.is_empty() or state["winner"] >= 0 or active_players.size() != 2:
+		return
+	if SticksNetwork.singleplayer:
+		state["winner"] = 1
+		ai_result_spoken = true
+		_ai_speak("player_forfeit")
+		_log_event("%s forfeited the game." % _player_name(HOST_PLAYER_ID))
+		status_label.text = "You forfeited. Press Play Again to start another game."
+		_refresh()
+	elif SticksNetwork.is_host:
+		_forfeit_player(local_id)
+	else:
+		SticksNetwork.send_to_server({"type": "forfeit"})
+
+
+func _forfeit_player(peer_id: int) -> void:
+	var player: int = active_players.find(peer_id)
+	if player < 0 or state.is_empty() or state["winner"] >= 0:
+		return
+	var survivor_id: int = active_players[1 - player]
+	state["winner"] = 1 - player
+	var ordered_queue: Array[int] = [survivor_id]
+	for queued_id: int in lobby_queue:
+		if queued_id != peer_id and queued_id != survivor_id and _is_connected(queued_id):
+			ordered_queue.append(queued_id)
+	if _is_connected(peer_id):
+		ordered_queue.append(peer_id)
+	lobby_queue = ordered_queue
+	_log_event("%s forfeited the game." % _player_name(peer_id))
+	_publish_lobby("%s forfeited. The opponent wins." % _player_name(peer_id))
 
 
 func _toggle_queue() -> void:
@@ -481,10 +709,13 @@ func _send_chat(_submitted_text: String = "") -> void:
 
 
 func _handle_chat(sender_id: int, content: String) -> void:
-	var clean_content: String = content.strip_edges().left(MAX_CHAT_LENGTH)
+	var moderation: Dictionary = _moderate_chat(content.strip_edges().left(MAX_CHAT_LENGTH))
+	var clean_content: String = str(moderation["text"])
 	if clean_content.is_empty():
 		return
-	_log_event("%s: %s" % [_player_name(sender_id), clean_content])
+	_log_event("%s: %s" % [_player_name(sender_id), _escape_bbcode(clean_content)])
+	if SticksNetwork.singleplayer and sender_id == local_id:
+		_ai_speak("player_banned_word" if bool(moderation["banned"]) else "player_chat")
 	if not SticksNetwork.singleplayer:
 		_publish_lobby("")
 
@@ -584,7 +815,7 @@ func _begin_rollback_request(requester_id: int) -> void:
 		else:
 			SticksNetwork.send_to_peer(rollback_responder_id, {
 				"type": "rollback_offer",
-				"requester": _player_name(requester_id),
+				"requester": _plain_player_name(requester_id),
 			})
 
 
@@ -602,9 +833,7 @@ func _can_player_request_rollback(peer_id: int) -> bool:
 func _show_rollback_offer() -> void:
 	rollback_dialog_mode = "offer"
 	rollback_dialog.title = "Rollback request"
-	rollback_dialog.dialog_text = "%s asked to undo the last two turns. Agree?" % _player_name(
-		rollback_requester_id
-	)
+	rollback_dialog.dialog_text = "Your opponent asked to undo the last two turns. Agree?"
 	rollback_dialog.ok_button_text = "Agree"
 	rollback_dialog.cancel_button_text = "Decline"
 	rollback_dialog.popup_centered()
@@ -613,6 +842,7 @@ func _show_rollback_offer() -> void:
 func _resolve_rollback(agreed: bool) -> void:
 	if not rollback_pending:
 		return
+	var requester_id: int = rollback_requester_id
 	var requester_name: String = _player_name(rollback_requester_id)
 	rollback_pending = false
 	rollback_requester_id = -1
@@ -620,6 +850,7 @@ func _resolve_rollback(agreed: bool) -> void:
 	if agreed:
 		_apply_rollback()
 	else:
+		rollback_denied_player_id = requester_id
 		_log_event("%s's rollback request was declined." % requester_name)
 		_publish_lobby("Rollback declined.")
 
@@ -637,6 +868,7 @@ func _apply_rollback() -> void:
 	_clear_spectator_choices()
 	_log_event("The last two turns were rolled back by agreement.")
 	if SticksNetwork.singleplayer:
+		_ai_speak("rollback")
 		status_label.text = "The AI agreed to roll back the last two turns."
 		_refresh()
 		if state["winner"] < 0 and state["turn"] == 1:
@@ -686,6 +918,7 @@ func _reset_turn_history() -> void:
 	turn_history.append(state.duplicate(true))
 	rollback_snapshot.clear()
 	rollback_available = false
+	rollback_denied_player_id = -1
 
 
 func _refresh_choice_label() -> void:
@@ -728,12 +961,14 @@ func _play_again() -> void:
 	if not active_players.has(local_id):
 		return
 	if SticksNetwork.singleplayer:
-		state = SticksRules.new_game(host_settings)
+		_start_singleplayer_game()
 		_reset_turn_history()
 		_clear_spectator_choices()
 		_log_event("A new singleplayer game started.")
 		status_label.text = "Playing against AI."
 		_refresh()
+		if int(state["turn"]) == 1:
+			get_tree().create_timer(0.4).timeout.connect(_take_ai_turn)
 		return
 	if SticksNetwork.is_host:
 		_advance_match()
@@ -785,6 +1020,7 @@ func _on_peer_left(peer_id: int) -> void:
 	if queue_index >= 0:
 		lobby_queue.remove_at(queue_index)
 	player_names.erase(peer_id)
+	player_colors.erase(peer_id)
 	if active_players.has(peer_id):
 		var quit_player: int = active_players.find(peer_id)
 		var survivor_id: int = active_players[1 - quit_player]
@@ -814,6 +1050,7 @@ func _on_server_message(peer_id: int, message: Dictionary) -> void:
 			var requested_name: String = _clean_player_name(str(message.get("name", "")))
 			if not requested_name.is_empty():
 				player_names[peer_id] = requested_name
+			player_colors[peer_id] = str(SticksNetwork.peer_colors.get(peer_id, "#ffffff"))
 			_append_event("%s joined the lobby." % _player_name(peer_id))
 			_publish_lobby("%s joined the lobby." % _player_name(peer_id))
 		"action":
@@ -827,6 +1064,9 @@ func _on_server_message(peer_id: int, message: Dictionary) -> void:
 				_advance_match()
 		"toggle_queue":
 			_toggle_host_queue(peer_id)
+		"forfeit":
+			if active_players.has(peer_id):
+				_forfeit_player(peer_id)
 		"chat":
 			if SticksNetwork.peer_players.has(peer_id):
 				_handle_chat(peer_id, str(message.get("message", "")))
@@ -853,11 +1093,13 @@ func _on_client_message(message: Dictionary) -> void:
 			lobby_queue = _int_array(message.get("queue", []))
 			active_players = _int_array(message.get("active", []))
 			player_names = _name_dictionary(message.get("names", {}))
+			player_colors = _color_dictionary(message.get("colors", {}))
 			if previous_active != active_players or (previous_winner >= 0 and state.get("winner", -1) < 0) or message.get("message", "") == "Last two turns rolled back.":
 				_clear_spectator_choices()
 			event_log = _string_array(message.get("events", []))
 			rollback_available = bool(message.get("rollback_available", false))
 			rollback_pending = bool(message.get("rollback_pending", false))
+			rollback_denied_player_id = int(message.get("rollback_denied_player_id", -1))
 			local_player = active_players.find(local_id)
 			if previous_turn != int(state.get("turn", -1)):
 				last_preview_text = ""
@@ -875,7 +1117,7 @@ func _on_client_message(message: Dictionary) -> void:
 			rollback_requester_id = -1
 			rollback_dialog_mode = "offer"
 			rollback_dialog.title = "Rollback request"
-			rollback_dialog.dialog_text = "%s asked to undo the last two turns. Agree?" % str(message.get("requester", "Your opponent"))
+			rollback_dialog.dialog_text = "Your opponent asked to undo the last two turns. Agree?"
 			rollback_dialog.ok_button_text = "Agree"
 			rollback_dialog.cancel_button_text = "Decline"
 			rollback_dialog.popup_centered()
@@ -908,6 +1150,7 @@ func _register_local_player() -> void:
 	SticksNetwork.send_to_server({
 		"type": "register",
 		"name": SticksNetwork.local_player_name,
+		"color": SticksNetwork.local_player_color,
 	})
 
 
@@ -922,6 +1165,8 @@ func _start_next_match(message: String) -> void:
 	rollback_pending = false
 	rollback_requester_id = -1
 	rollback_responder_id = -1
+	rollback_denied_player_id = -1
+	ai_result_spoken = false
 	last_preview_text = ""
 	_clear_spectator_choices()
 	_publish_lobby(message)
@@ -942,9 +1187,11 @@ func _lobby_message(recipient_id: int, message: String) -> Dictionary:
 		"queue": lobby_queue,
 		"active": active_players,
 		"names": _wire_name_dictionary(),
+		"colors": _wire_color_dictionary(),
 		"events": event_log,
 		"rollback_available": rollback_available,
 		"rollback_pending": rollback_pending,
+		"rollback_denied_player_id": rollback_denied_player_id,
 		"local_id": recipient_id,
 		"message": message,
 	}
@@ -960,11 +1207,13 @@ func _receive_lobby(message: Dictionary) -> void:
 	lobby_queue = _int_array(message["queue"])
 	active_players = _int_array(message["active"])
 	player_names = _name_dictionary(message["names"])
+	player_colors = _color_dictionary(message.get("colors", {}))
 	if previous_active != active_players or (previous_winner >= 0 and state.get("winner", -1) < 0) or message.get("message", "") == "Last two turns rolled back.":
 		_clear_spectator_choices()
 	event_log = _string_array(message.get("events", []))
 	rollback_available = bool(message.get("rollback_available", false))
 	rollback_pending = bool(message.get("rollback_pending", false))
+	rollback_denied_player_id = int(message.get("rollback_denied_player_id", -1))
 	local_player = active_players.find(local_id)
 	if previous_player != local_player:
 		selected_source = -1
@@ -989,6 +1238,17 @@ func _name_dictionary(value: Variant) -> Dictionary:
 	if value is Dictionary:
 		for key in value:
 			result[int(key)] = str(value[key])
+	return result
+
+
+func _color_dictionary(value: Variant) -> Dictionary:
+	var result: Dictionary = {}
+	if value is Dictionary:
+		for key in value:
+			result[int(key)] = "#" + Color.from_string(
+				str(value[key]),
+				Color.WHITE
+			).to_html(false).trim_prefix("#")
 	return result
 
 
@@ -1019,7 +1279,16 @@ func _wire_name_dictionary() -> Dictionary:
 	return result
 
 
+func _wire_color_dictionary() -> Dictionary:
+	var result: Dictionary = {}
+	for peer_id: int in player_colors:
+		result[str(peer_id)] = player_colors[peer_id]
+	return result
+
+
 func _add_peer_to_queue(peer_id: int) -> void:
+	if not player_colors.has(peer_id):
+		player_colors[peer_id] = str(SticksNetwork.peer_colors.get(peer_id, "#ffffff"))
 	if not player_names.has(peer_id):
 		var fallback: String = "Player %d" % next_player_number
 		player_names[peer_id] = _display_name(
@@ -1098,6 +1367,7 @@ func _refresh() -> void:
 		play_again_button.hide()
 		queue_button.hide()
 		rollback_button.hide()
+		forfeit_button.hide()
 		_update_split_right()
 		return
 
@@ -1136,7 +1406,18 @@ func _refresh() -> void:
 	queue_button.visible = local_player < 0 and not connection_closed and not SticksNetwork.singleplayer
 	queue_button.text = "Leave queue" if lobby_queue.has(local_id) else "Join queue"
 	rollback_button.visible = _is_local_turn()
-	rollback_button.disabled = not rollback_available or rollback_pending
+	rollback_button.disabled = (
+		not rollback_available
+		or rollback_pending
+		or rollback_denied_player_id == local_id
+	)
+	forfeit_button.visible = (
+		local_player >= 0
+		and not state.is_empty()
+		and state["winner"] < 0
+		and active_players.size() == 2
+		and not connection_closed
+	)
 	menu_button.text = "Main menu" if SticksNetwork.singleplayer else "Leave lobby"
 	_refresh_choice_label()
 	_update_split_right()
@@ -1216,11 +1497,23 @@ func _update_split_right(value: float = -1.0) -> void:
 
 
 func _player_name(peer_id: int) -> String:
+	var color: String = Color.from_string(
+		str(player_colors.get(peer_id, "#ffffff")),
+		Color.WHITE
+	).to_html().trim_prefix("#")
+	return "[color=#%s]%s[/color]" % [color, _escape_bbcode(_plain_player_name(peer_id))]
+
+
+func _plain_player_name(peer_id: int) -> String:
 	if peer_id == HOST_PLAYER_ID:
 		return str(player_names.get(peer_id, "Player 1"))
 	if peer_id == AI_PLAYER_ID:
 		return "AI"
 	return str(player_names.get(peer_id, "Player %d" % (peer_id + 1)))
+
+
+func _escape_bbcode(value: String) -> String:
+	return value.replace("[", "[lb]")
 
 
 func _return_to_menu() -> void:

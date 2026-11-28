@@ -1,0 +1,26 @@
+{
+  "easy": {
+    "ai_loses": ["Nice game! You got me."],
+    "ai_wins": ["That was a fun match!"],
+    "rollback": ["Sure, let's try that turn again."],
+    "player_chat": ["I hear you!", "Interesting."],
+    "player_banned_word": ["Let's keep the chat friendly."],
+    "player_forfeit": ["I'll take the win. Thanks for playing!"]
+  },
+  "medium": {
+    "ai_loses": ["Well played. I'll learn from that one."],
+    "ai_wins": ["Good match. Want to play again?"],
+    "rollback": ["All right, we can rewind those turns."],
+    "player_chat": ["Got it.", "What move are you planning?"],
+    "player_banned_word": ["Please keep it civil."],
+    "player_forfeit": ["The match is yours to concede. GG."]
+  },
+  "hard": {
+    "ai_loses": ["Excellent play. You found the winning line."],
+    "ai_wins": ["A strong match. Try to find a way through next time."],
+    "rollback": ["Accepted. Let's see if the rematch changes things."],
+    "player_chat": ["I am considering the board.", "Noted."],
+    "player_banned_word": ["Let's keep the conversation respectful."],
+    "player_forfeit": ["You forfeited. I win this match."]
+  }
+}

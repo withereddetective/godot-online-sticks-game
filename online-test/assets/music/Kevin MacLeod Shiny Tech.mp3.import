@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://1bf3oruhqnb6"
+path="res://.godot/imported/Kevin MacLeod Shiny Tech.mp3-fa963d65411193ef395d134366e832e2.mp3str"
+
+[deps]
+
+source_file="res://assets/music/Kevin MacLeod Shiny Tech.mp3"
+dest_files=["res://.godot/imported/Kevin MacLeod Shiny Tech.mp3-fa963d65411193ef395d134366e832e2.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4
