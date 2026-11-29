@@ -226,7 +226,7 @@ func _show_settings() -> void:
 func _show_credits() -> void:
 	var credits := AcceptDialog.new()
 	credits.title = "Credits"
-	credits.dialog_text = "Music by Kevin MacLeod"
+	credits.dialog_text = "Art by Colby\nMusic by Kevin MacLeod"
 	add_child(credits)
 	credits.confirmed.connect(credits.queue_free)
 	credits.close_requested.connect(credits.queue_free)
