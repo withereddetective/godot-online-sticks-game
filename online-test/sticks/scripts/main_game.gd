@@ -2322,9 +2322,9 @@ func _set_actions_enabled(enabled: bool) -> void:
 func _arrange_player_boards() -> void:
 	if player_board_nodes.size() != 2:
 		return
-	var top_player: int = 0
-	if local_player == 0:
-		top_player = 1
+	var top_player: int = 1
+	if local_player == 1:
+		top_player = 0
 	var bottom_player: int = 1 - top_player
 	if player_boards_container.get_child(0) != player_board_nodes[top_player]:
 		player_boards_container.move_child(player_board_nodes[top_player], 0)
