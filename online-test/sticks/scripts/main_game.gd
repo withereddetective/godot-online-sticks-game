@@ -774,9 +774,11 @@ func _on_hand_pressed(board_player: int, hand: int) -> void:
 		if state["hands"][local_player][hand] > 0:
 			selected_source = hand
 			_publish_active_selection(hand)
+			menu_target_hand = previous_source
+			_animate_selection_change(previous_source, selected_source)
+		else:
+			menu_target_hand = hand
 		hand_menu_open = true
-		menu_target_hand = previous_source
-		_animate_selection_change(previous_source, selected_source)
 		_refresh()
 
 
@@ -2219,11 +2221,18 @@ func _refresh_actions() -> void:
 	for hand in 2:
 		var own_button: TextureButton = _own_hand_button(hand)
 		var opponent_button: TextureButton = _opponent_hand_button(hand)
+		var can_open_menu_for_hand: bool = (
+			not hand_menu_open
+			and selected_source >= 0
+			and selected_source < 2
+			and selected_source != hand
+			and own_hands[selected_source] > 0
+		)
 		own_button.disabled = (
 			not is_turn
 			or animation_active
 			or action_pending
-			or own_hands[hand] == 0
+			or (own_hands[hand] == 0 and not can_open_menu_for_hand)
 		)
 		opponent_button.disabled = (
 			not can_attack
@@ -2345,6 +2354,8 @@ func _set_hand_selection_tooltip(button: TextureButton, hand: int) -> void:
 		button.tooltip_text = "Select your %s hand to attack." % _hand_name(hand)
 	elif hand == selected_source:
 		button.tooltip_text = "Your selected attack hand."
+	elif state["hands"][local_player][hand] == 0:
+		button.tooltip_text = "Click to open split/combine options."
 	else:
 		button.tooltip_text = "Select your %s hand for split/combine options." % _hand_name(hand)
 
