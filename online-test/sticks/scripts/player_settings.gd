@@ -6,6 +6,7 @@ const ACTION_DEFAULTS: Dictionary = {
 	"attack_right": KEY_W,
 	"target_left": KEY_O,
 	"target_right": KEY_P,
+	"target_other_hand": KEY_E,
 	"split_increase": KEY_UP,
 	"split_decrease": KEY_DOWN,
 	"split": KEY_CTRL,

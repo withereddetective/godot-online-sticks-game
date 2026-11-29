@@ -109,6 +109,7 @@ func _build_settings_menu() -> void:
 		"attack_right": "Select right hand",
 		"target_left": "Target opponent's left",
 		"target_right": "Target opponent's right",
+		"target_other_hand": "Open split / combine menu",
 		"split_increase": "Increase split value",
 		"split_decrease": "Decrease split value",
 		"split": "Combine / split",
